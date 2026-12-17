@@ -483,6 +483,19 @@ sidecar should pick up the local-mode index after rebuild. Requires
 careful testing to ensure both fresh-ingest and restore paths stay
 functional.
 
+**Status (v1.3.2 dev)**: FIXED at the handoff. `--step index` rebuild
+modes now resolve the SERVING engine before applying env
+(`cli._ensure_engine_for_rebuild`): a healthy runtime is reused,
+otherwise the sidecar chain is launched with `defer_index_restore=True`
+(never restore the snapshot being replaced). Ingestion therefore writes
+into the storage the sidecar reads from (`qdrant-server`), not the
+default local store (`qdrant`). A rebuild also drops `index.ready`
+before ingesting, so a failed rebuild cannot leave a "ready" marker over
+a partial collection. Regression test:
+`bootstrap/tests/test_rebuild_engine_handoff.py` (11 checks) plus a live
+run against the pinned qdrant binary. Remaining: re-enable Test C in the
+release acceptance after one full release-run validation.
+
 **Workaround for v1.3.1 users**: delete `<data_dir>/qdrant-*` entirely
 and let the wizard re-run the first-run path (restore from bundled
 snapshot for full, or fresh ingest for lean).

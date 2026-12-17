@@ -492,6 +492,29 @@ def step_selftest(args) -> None:
     })
 
 
+def _ensure_engine_for_rebuild(em: Emitter) -> None:
+    """Resolve the engine that will SERVE the rebuilt index, before env.
+
+    HANDOFF §14: a rebuild used to run against whatever backend env was
+    applied from state (typically qdrant local at <data>/qdrant) while the
+    sidecar served server-mode storage (<data>/qdrant-server) — the rebuilt
+    index never reached the serving layer. Reuse a healthy engine; else run
+    the same chain the sidecar runs, skipping the bundled-snapshot restore
+    that the rebuild is about to replace.
+    """
+    from . import backend_launcher
+
+    health = backend_launcher.health_check(em)
+    if health.get("healthy"):
+        em.progress(log=f"rebuild: reusing healthy engine "
+                        f"({health.get('backend')})")
+        return
+    os.environ.setdefault("DEHKHODA_SKIP_AUTO_RESTORE", "1")
+    em.progress(log="rebuild: no healthy engine — starting the sidecar chain "
+                    "so the rebuild lands in the served storage")
+    backend_launcher.launch(em, defer_index_restore=True)
+
+
 def step_index(args) -> None:
     """v1.3.1 index maintenance step (offline; requires the full variant).
 
@@ -511,6 +534,14 @@ def step_index(args) -> None:
     from . import index_restore
 
     em = Emitter("index")
+    if args.rebuild_index or args.bundle_dataset:
+        try:
+            _ensure_engine_for_rebuild(em)
+        except Exception as exc:
+            _log_exception(em, exc)
+            em.result(False, error_code="index_step_failed",
+                      error_fa="عملیات ایندکس ناموفق بود؛ جزئیات در «جزئیات فنی» آمده است.")
+            sys.exit(1)
     apply_env_from_state()
 
     if args.verify_index:
