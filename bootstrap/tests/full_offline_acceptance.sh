@@ -122,10 +122,10 @@ if [ "$MODE" = "--test-c" ]; then
   # Test C (rebuild path) disabled in v1.3.1.
   # The rebuild succeeds (record_count == pin, bundled SQL only) but the
   # rebuilt index is written to local-mode Qdrant while the serving sidecar
-  # runs server-mode against a different storage path. This handoff defect
-  # is documented in HANDOFF §14 and scheduled for v1.3.2.
-  # Rebuild IS exercised (and shown to complete) by CI logs before this block;
-  # only the post-rebuild search is skipped.
+  # runs server-mode against a different storage path (HANDOFF §14).
+  # The handoff is fixed in the v1.3.2 dev line: rebuild modes now resolve
+  # the serving engine before ingestion. Re-enable this block after ONE
+  # release-run validates it end to end (kept disabled until then).
   echo "Test C (rebuild path): SKIPPED — see HANDOFF §14"
   exit 0 # skip the post-rebuild gate/search entirely — HANDOFF §14, v1.3.2
   # ---- disabled v1.3.1 Test C code (re-enable after the handoff fix) ----

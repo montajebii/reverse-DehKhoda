@@ -522,6 +522,14 @@ def ensure_index(em: Any, force_mode: Optional[str] = None,
 
     if auto == "rebuilt_from_bundle":
         t0 = time.time()
+        # A rebuild now replaces the SERVED collection (HANDOFF §14), so a
+        # failed rebuild must never leave a stale "ready" marker pointing at
+        # a half-written collection: dropping it first makes the next run
+        # take the restore path again instead of serving a partial index.
+        try:
+            (paths.data_dir() / "index.ready").unlink()
+        except FileNotFoundError:
+            pass
         result = rebuild_from_bundled_sql(recreate=recreate)
         result["duration_ms"] = int((time.time() - t0) * 1000)
         emit_dataset_event(em, result)
