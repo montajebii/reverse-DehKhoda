@@ -296,7 +296,7 @@ pinned e5 tokenizer (`tokenizer.json` sha256-verified, `max_seq_length`
 * Mitigation shipped: BM25 sparse + stored payload always cover the full
   chunk text (lexical/RRF retrieval and displayed definitions are
   complete); residual documented as `known_truncations: 384` in
-  `bootstrap/pins.json`. Token-aware chunking = v1.3.2.
+  `bootstrap/pins.json`. Token-aware chunking = v1.3.2 (done: see §15).
 * Evidence scripts: `scripts/chunker_evidence.py`,
   `scripts/chunker_followup.py`, `scripts/postfix_global.py`
   (work dir `scripts/work/`).
@@ -506,3 +506,39 @@ v1.3.1 — `full_offline_acceptance.sh` echoes
 original block is kept commented for re-enable after the fix. The
 rebuild itself was CI-proven complete (823s/1120s/1131s/1229s, under
 the 1800s hard limit added this release) before the skip was inserted.
+
+## 15. v1.3.2 token-aware chunking (2026-12-18)
+
+The char-based chunk contract (`chunk_chars=1200`) cannot bound MODEL
+tokens: vocalized Arabic harakat tokenize as separate XLM-R tokens (down to
+0.71 chars/token), so 384 of 351,156 chunks exceeded e5's 512-token window
+and sentence-transformers truncated their dense vector SILENTLY (§9).
+
+**Change**: `DehkhodaLoader.chunk_definition` now runs a second, token-aware
+pass (`_fit_model_tokens`) over every char-bounded chunk. The dense embedder
+owns the budget (`EmbeddingProvider.split_to_model_tokens`,
+`model_token_budget`, `split_text_by_tokens` in
+`backend/app/embeddings/provider.py`): e5/bge read `max_seq_length` and the
+real fast tokenizer from the loaded model, subtract the doc prefix + special
+tokens + a 2-token boundary margin, and split any over-budget chunk at
+verified token offsets, keeping the existing char overlap. Hash/test
+embedders have no tokenizer and keep the char-only behavior. No text is
+dropped; BM25 and the payload still cover the full chunk.
+
+**Full-corpus replay** (pinned tokenizer, sha256-verified; the 33 pinned
+dumps; `scripts/token_aware_chunking_evidence.py` →
+`scripts/work/token_aware_evidence.json`):
+
+| | chunks | over 512 tokens | max tokens |
+|---|---|---|---|
+| v1.3.1 (char only) | 351,156 | 384 | 845 |
+| v1.3.2 (token-aware) | **351,566** | **0** | **510** |
+
+**PIN-BUMP** (HANDOFF §12 flow): `pins.prebuilt_index.record_count` /
+`known_truncations`, the shard/merge guards and the `release.yml`
+expectations are updated to 351,566 / 0. The snapshot BYTES
+(`snapshot_sha256` / `snapshot_size_bytes`) are intentionally NOT updated
+here: the next `build-index-snapshot` run rebuilds the snapshot with the new
+chunker and its pin-fill commit must land before the release tag. Until
+then, restoring the v1.3.1 snapshot fails the count check loudly by design
+(never a silent mismatch).

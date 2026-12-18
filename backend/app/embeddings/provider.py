@@ -50,6 +50,54 @@ def apply_hf_offline_env() -> None:
 
 _MODEL_DIMS = {"e5-base": 768, "bge-m3": 1024, "hash": 256}
 
+# v1.3.2 token-aware chunking: the chunk must fit the dense model's max
+# sequence length INCLUDING the doc prefix and special tokens. Prefix + chunk
+# do not tokenize additively (a merge can appear at the boundary), so keep a
+# small margin and let the corpus replay verify 0 truncations.
+TOKEN_MARGIN = 2
+
+
+def model_token_budget(tokenizer, prefix: str, max_seq_length: int,
+                       margin: int = TOKEN_MARGIN) -> int:
+    """Content-token budget for one chunk (always >= 1)."""
+    prefix_tokens = len(tokenizer.encode(prefix, add_special_tokens=True).ids)
+    return max(1, int(max_seq_length) - prefix_tokens - int(margin))
+
+
+def split_text_by_tokens(text: str, tokenizer, budget: int,
+                         overlap: int = 0) -> list[str]:
+    """Split `text` into pieces of at most `budget` model tokens.
+
+    `tokenizer` is the HF fast-tokenizer surface: encode(text,
+    add_special_tokens=False) -> object with .ids and .offsets. The cut is
+    derived from the real offsets and re-verified on the sliced text, so
+    boundary merges cannot leave a piece over budget. `overlap` is in
+    CHARACTERS (the loader's chunk_overlap contract); pieces always progress.
+    """
+    if budget <= 0:
+        raise ValueError(f"token budget must be >= 1, got {budget}")
+    if not text:
+        return []
+    pieces: list[str] = []
+    start = 0
+    while start < len(text):
+        enc = tokenizer.encode(text[start:], add_special_tokens=False)
+        if len(enc.ids) <= budget:
+            pieces.append(text[start:])
+            break
+        k = budget - 1
+        cut = enc.offsets[k][1]
+        # the slice can tokenize differently at its end: shrink until it fits
+        while k > 0 and (cut <= 0 or len(tokenizer.encode(
+                text[start:start + cut], add_special_tokens=False).ids) > budget):
+            k -= 1
+            cut = enc.offsets[k][1]
+        cut = max(cut, 1)
+        pieces.append(text[start:start + cut])
+        start += max(1, cut - overlap)
+    return pieces
+
+
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
@@ -60,12 +108,14 @@ class EmbeddingProvider:
     dim: int = 0
     query_prefix = ""
     doc_prefix = ""
+    tokenizer_backed = False  # dense model with a real tokenizer (v1.3.2)
 
     def __init__(self, model_name: str, dim: int, device: str = "cpu") -> None:
         self.model_name = model_name
         self.dim = dim
         self.device = device
         self._model = None
+        self._splitter = None  # (tokenizer, budget) | False (cached miss)
 
     @property
     def loaded(self) -> bool:
@@ -126,9 +176,47 @@ class EmbeddingProvider:
                         batch_size: Optional[int] = None) -> list[list[float]]:
         return self._encode(texts, self.doc_prefix, batch_size)
 
+    # -- v1.3.2 token-aware chunking --------------------------------------
+    def split_to_model_tokens(self, text: str, overlap: int = 0) -> list[str]:
+        """Bound `text` to the dense model's token window.
+
+        The char-based chunk contract cannot bound tokens (vocalized Arabic
+        harakat reach 0.71 chars/token), so the embedder that owns the model
+        supplies the real budget. Embedders without a tokenizer (hash/tests)
+        keep the historical char-only behavior.
+        """
+        if not self.tokenizer_backed:
+            return [text]
+        splitter = self._token_splitter()
+        if splitter is None:
+            return [text]
+        tokenizer, budget = splitter
+        return split_text_by_tokens(text, tokenizer, budget, overlap)
+
+    def _token_splitter(self):
+        """(tokenizer, content budget), cached; None when unmeasurable."""
+        if self._splitter is not None:
+            return self._splitter or None
+        try:
+            model = self._ensure_model()
+        except Exception:  # the embedding call will raise the real error
+            logger.warning("tokenizer unavailable while chunking; keeping "
+                           "the char-only contract", exc_info=True)
+            self._splitter = False
+            return None
+        tokenizer = getattr(model, "tokenizer", None)
+        max_len = int(getattr(model, "max_seq_length", 0) or 0)
+        if tokenizer is None or max_len <= 0:
+            self._splitter = False
+            return None
+        self._splitter = (tokenizer, model_token_budget(
+            tokenizer, self.doc_prefix, max_len))
+        return self._splitter
+
 
 class E5Embedder(EmbeddingProvider):
     name = "e5-base"
+    tokenizer_backed = True
 
     def __init__(self, device: str = "cpu", model_id: str = "intfloat/multilingual-e5-base") -> None:
         super().__init__(model_id, 768, device)
@@ -138,6 +226,7 @@ class E5Embedder(EmbeddingProvider):
 
 class BGEM3Embedder(EmbeddingProvider):
     name = "bge-m3"
+    tokenizer_backed = True
 
     def __init__(self, device: str = "cpu", model_id: str = "BAAI/bge-m3") -> None:
         super().__init__(model_id, 1024, device)  # dense output of bge-m3

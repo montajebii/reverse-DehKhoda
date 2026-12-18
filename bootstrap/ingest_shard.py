@@ -2,7 +2,7 @@
 """Option C shard ingestion driver (v1.3.1) — one SOURCE-ROW range per CI job.
 
 Why: the monolithic CI ingestion (run #33) is arithmetically infeasible —
-e5 fp32 on a 4-vCPU runner ingests ~7 texts/s, so 351,156 chunks need ~13.9h
+e5 fp32 on a 4-vCPU runner ingests ~7 texts/s, so 351,566 chunks need ~14h
 against a 6h wall. Five parallel shard jobs (~2.8h embedding each) close the
 gap; the merge job (merge_index.py) then scrolls every shard collection and
 upserts into the main one.
@@ -13,8 +13,8 @@ Determinism contract (SAFEGUARD 3 — user-approved, non-negotiable):
     runs: 312,506 rows -> base=62,501 +1 remainder to shard 0;
   * every shard job reports {start_row, end_row, rows_count, first_id,
     last_id} and FAILS on any partition violation;
-  * the merge job asserts sum(rows_count) == 312,506, sum(chunks) == 351,156
-    (the fixed-chunker replay total) and sum(known_truncations) == 384.
+  * the merge job asserts sum(rows_count) == 312,506, sum(chunks) == 351,566
+    (the token-aware chunker replay total) and sum(known_truncations) == 0.
 
 BM25 anti-poisoning: this script NEVER fits BM25. The pre-job
 (scripts/build_bm25_stats.py) builds bm25_stats.pkl once for the whole
@@ -26,8 +26,8 @@ cross-shard ranking.
 Chunker canary (shard level): the chunks are re-derived from the staging
 rows and re-counted with the pinned e5 tokenizer ("passage: " prefix,
 add_special_tokens=True, no truncation, >512 = truncated). The recount must
-equal the ingested chunk count exactly — a fixed-chunker regression on the
-full corpus can then only surface as a merge-time sum(351,156) failure,
+equal the ingested chunk count exactly — a chunker regression on the full
+corpus can then only surface as a merge-time sum(351,566) failure,
 never as a silently wrong snapshot.
 
 Usage (CI ingest-shard job i of 5):
@@ -57,7 +57,7 @@ for _p in (str(ROOT), str(ROOT / "backend")):
 from bootstrap.events import Emitter  # noqa: E402
 
 USABLE_ROWS = 312_506
-EXPECTED_TOTAL_CHUNKS = 351_156   # fixed-chunker full-corpus replay
+EXPECTED_TOTAL_CHUNKS = 351_566   # token-aware chunker full-corpus replay
 MAX_SEQ_LEN = 512                 # sentence_bert_config.json (pinned model)
 DOC_PREFIX = "passage: "          # e5 document prefix — MUST match production
 
@@ -117,7 +117,8 @@ def recount_chunks(loader, rows, tokenizer_path: Path) -> tuple[int, int]:
     Returns (total_chunks, chunks_over_512_tokens). The tokenizer is the
     PINNED one (sha256-verified model tarball); text = "passage: " + chunk,
     add_special_tokens=True, NO truncation — exactly the chunker_evidence
-    methodology that produced 351,156 / 384 for the full corpus.
+    methodology of the v1.3.2 replay (351,566 / 0, see
+    scripts/token_aware_chunking_evidence.py).
     """
     from tokenizers import Tokenizer
 

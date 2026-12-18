@@ -359,7 +359,7 @@ jobs:
   # Restores the 5 shard snapshots into temp collections, scrolls + upserts
   # every point into the production main collection (5,000-point batches,
   # progress line per batch, 60-min soft / 90-min hard timeout — SAFEGUARD 4),
-  # asserts the two sums (351,156 chunks / 384 truncations +-0 — SAFEGUARD 3),
+  # asserts the two sums (351,566 chunks / 0 truncations +-0 — SAFEGUARD 3),
   # runs the 3 fixed Persian semantic probes (SAFEGUARD 2: dense exact cosine
   # > 0.5 + hybrid >= 1 hit + non-empty payload; sparse-only 0 hits = WARN),
   # and ONLY THEN takes the final snapshot and prints the PIN-FILL values.
@@ -438,11 +438,11 @@ jobs:
                           r["chunks"], r["known_truncations"]))
           for p in per:
               print(f"shard {p[0]}: rows[{p[1]}..{p[2]}) = {p[3]}, chunks = {p[4]}, truncations = {p[5]}")
-          print(f"SUM rows={rows} (expect 312506) chunks={chunks} (expect 351156) truncations={truncs} (expect 384)")
+          print(f"SUM rows={rows} (expect 312506) chunks={chunks} (expect 351566) truncations={truncs} (expect 0)")
           bad = []
           if rows != 312506: bad.append(f"sum(rows_count)={rows} != 312506")
-          if chunks != 351156: bad.append(f"sum(chunks)={chunks} != 351156 (chunker canary drift)")
-          if truncs != 384: bad.append(f"sum(known_truncations)={truncs} != 384")
+          if chunks != 351566: bad.append(f"sum(chunks)={chunks} != 351566 (chunker canary drift)")
+          if truncs != 0: bad.append(f"sum(known_truncations)={truncs} != 0 (token-aware chunking regressed)")
           pos = 0
           for p in per:
               if p[1] != pos: bad.append(f"partition gap/overlap at shard {p[0]}: start {p[1]} != expected {pos}")
@@ -452,7 +452,7 @@ jobs:
               for b in bad:
                   print(f"::error::SAFEGUARD-3 pre-check: {b}")
               sys.exit(1)
-          print("::notice::SAFEGUARD-3 pre-check OK: rows=312506 chunks=351156 truncations=384")
+          print("::notice::SAFEGUARD-3 pre-check OK: rows=312506 chunks=351566 truncations=0")
           print("FLATTEN-CHECK OK: 10/10 files flat + report sums match expectations")
           PY
       - uses: actions/download-artifact@v4

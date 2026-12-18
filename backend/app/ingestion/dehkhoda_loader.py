@@ -257,8 +257,10 @@ class DehkhodaLoader:
         max_len = int(self.s.chunk_chars)
         overlap = int(self.s.chunk_overlap)
         definition = definition.strip()
+        if not definition:
+            return []
         if len(definition) <= max_len:
-            return [definition] if definition else []
+            return self._fit_model_tokens([definition], overlap)
 
         import re
 
@@ -288,7 +290,26 @@ class DehkhodaLoader:
                     cur = cur[max_len - overlap :]
         if cur:
             chunks.append(cur)
-        return chunks
+        return self._fit_model_tokens(chunks, overlap)
+
+    def _fit_model_tokens(self, parts: list[str], overlap: int) -> list[str]:
+        """v1.3.2: bound every chunk to the dense model's token window.
+
+        The char contract above cannot bound tokens (harakat-heavy Arabic can
+        reach 0.71 chars/token), and the model truncates silently past its max
+        sequence length. The embedder owns the tokenizer budget; a chunk over
+        it is split here, so the dense side covers ALL stored text. Embedders
+        without a tokenizer (hash/tests) keep the char-only result.
+        """
+        if self.embedder is None:
+            return parts
+        split = getattr(self.embedder, "split_to_model_tokens", None)
+        if split is None:
+            return parts
+        out: list[str] = []
+        for part in parts:
+            out.extend(split(part, overlap))
+        return out
 
     # -- 3) vector ingestion ------------------------------------------------------
     def ingest(

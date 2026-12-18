@@ -1,0 +1,10 @@
+{
+ "chunks": 351566,
+ "over_max_seq": 0,
+ "max_tokens": 510,
+ "max_seq_length": 512,
+ "elapsed_s": 1753.4,
+ "tokenizer_sha256": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+ "chunk_chars": 1200,
+ "chunk_overlap": 150
+}

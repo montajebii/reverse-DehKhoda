@@ -7,7 +7,7 @@ recovery/collision semantics are not a merge primitive), so this driver:
 
   1. aggregates the 5 shard reports and asserts the partition + the two
      sums (SAFEGUARD 3): contiguous [0, 312506) coverage, sum(chunks) ==
-     351,156 (+-0), sum(known_truncations) == 384 (+-0);
+     351,566 (+-0), sum(known_truncations) == 0 (+-0);
   2. restores every shard snapshot into its OWN temp collection shard_{i}
      (server mode REQUIRED — qdrant-client local mode has no snapshot API)
      and asserts its point count against the shard report;
@@ -17,7 +17,7 @@ recovery/collision semantics are not a merge primitive), so this driver:
      into main in DEHKHODA_MERGE_BATCH-sized batches (default 1,000 points —
      Qdrant's 32MiB JSON payload limit rejects ~57MB 5,000-point batches)
      with a progress line per batch:
-         {"shard": i, "batch": j, "total_upserted": X, "total_target": 351156}
+         {"shard": i, "batch": j, "total_upserted": X, "total_target": 351566}
      per-shard cumulative assert; 60-min soft timeout -> WARNING + continue,
      90-min hard timeout -> FAIL ("something is wrong") — SAFEGUARD 4;
   5. SAFEGUARD 2 semantic probes on the MERGED collection — 3 fixed Persian
@@ -58,8 +58,8 @@ for _p in (str(ROOT), str(ROOT / "backend")):
 
 USABLE_ROWS = 312_506
 EXPECTED_TOTAL_ROWS = 312_506
-EXPECTED_TOTAL_CHUNKS = 351_156   # the canary: fixed chunker on the full corpus
-EXPECTED_TOTAL_TRUNCATIONS = 384
+EXPECTED_TOTAL_CHUNKS = 351_566   # the canary: token-aware chunker on the full corpus
+EXPECTED_TOTAL_TRUNCATIONS = 0   # token-aware chunking: every chunk fits the window
 # SAFEGUARD 4 batch size. 5000 points × ~11.4KB/point ≈ 57MB > Qdrant's
 # 32MB JSON payload limit (HTTP 400 — attempts 1-4 root cause). 1000 ≈ ~14MB.
 BATCH = int(os.environ.get("DEHKHODA_MERGE_BATCH", "1000"))
@@ -135,7 +135,7 @@ def aggregate_reports(art_dir: Path) -> list[dict]:
     total_chunks = sum(r["chunks"] for r in reports)
     if total_chunks != EXPECTED_TOTAL_CHUNKS:
         die(f"CANARY FAILED: sum(shard chunks) {total_chunks} != "
-            f"{EXPECTED_TOTAL_CHUNKS} (+-0) — the fixed chunker produced a "
+            f"{EXPECTED_TOTAL_CHUNKS} (+-0) — the token-aware chunker produced a "
             "different number on the full corpus; STOP before any snapshot")
     total_trunc = sum(r["known_truncations"] for r in reports)
     if total_trunc != EXPECTED_TOTAL_TRUNCATIONS:
