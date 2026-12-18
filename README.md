@@ -138,14 +138,17 @@ backend/
     search/bm25.py          BM25Encoder (pymilvus[model] + Persian analyzer, stats persisted)
     search/hybrid.py        REVERSE search: over-fetch → group by headword → dedup → top-N
     embeddings/provider.py  e5-base (768) | bge-m3 (1024) | hash (tests)
+                            + token budget for the dense window (token-aware chunking)
     ingestion/mysql_dump_parser.py   streaming phpMyAdmin/MySQL dump parser (stdlib)
     ingestion/dehkhoda_loader.py     download → SQLite staging (312,507 verified)
-                                              → chunk → embed DEFINITIONS → batch insert → flush()
+                                              → chunk (char + model-token bounded)
+                                              → embed DEFINITIONS → batch insert → flush()
     vector_store/base.py    abstract backend contract (hybrid_search/insert/flush)
     vector_store/milvus_backend.py   RRFRanker, Bounded consistency, batches 1000–5000
     vector_store/qdrant_backend.py   FusionQuery(RRF), wait=True upserts
   dehkhoda-server.spec      PyInstaller spec (onedir/onefile · full/lite)
-  tests/                    37 pytest cases (analyzer, BM25, reverse hybrid, ingestion)
+  tests/                    50 pytest cases (analyzer, BM25, reverse hybrid, ingestion,
+                            token-aware chunking)
 desktop/
   ui/                       Persian RTL search UI (vanilla, Vazirmatn bundled;
                             light/dark themes, loading/empty/error states, responsive)
